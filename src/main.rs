@@ -1,6 +1,30 @@
 #[allow(unused_imports)]
 use std::io::{self, Write};
-use std::process::exit;
+use crate::CommandEnum::{Echo, Exit, Type};
+
+type Command = fn(&str, &[&str]) -> i32;
+
+static BUILTIN_COMMANDS: &[&str] = &["exit", "echo", "type"];
+
+enum CommandEnum {
+    Exit,
+    Echo,
+    Type,
+    None
+}
+impl CommandEnum {
+    fn exec(&self, cmd: &str, args: &[&str]) -> i32 {
+        self.command()(cmd, args)
+    }
+    fn command(&self) -> Command {
+        match self {
+            CommandEnum::Exit  => exit,
+            CommandEnum::Echo => echo,
+            CommandEnum::Type  => _type,
+            CommandEnum::None => not_found
+        }
+    }
+}
 
 fn main() {
     loop {
@@ -17,20 +41,44 @@ fn split(input: &str) -> Vec<&str> {
     input.trim().split_whitespace().collect()
 }
 
-fn command_handler(input: &Vec<&str>) {
+fn command_handler(input: &[&str]) {
     if input.len() == 0 {
         return;
     }
-    let command = input[0];
+    let command_str = input[0];
+    let command = get_command(command_str);
     let args = &input[1..];
+    command.exec(command_str, args);
+}
 
-    match command.trim() {
-        "exit" => exit(0),
-        "echo" => echo(args.join(" ")),
-        _ => println!("{}: command not found", command),
+fn get_command(command_str: &str) -> CommandEnum {
+    return match command_str.trim() {
+        "exit" => CommandEnum::Exit,
+        "echo" => CommandEnum::Echo,
+        "type" => CommandEnum::Type,
+        _ => CommandEnum::None
     }
 }
 
-fn echo(input: String) {
-    println!("{}", input);
+fn exit(cmd: &str, input: &[&str]) -> i32 {
+    std::process::exit(0)
+}
+fn echo(cmd: &str, input: &[&str]) -> i32 {
+    println!("{}", input.join(" "));
+    return 0;
+}
+
+fn _type(cmd: &str, input: &[&str]) -> i32 {
+    let search_cmd = input.join(" ");
+    if BUILTIN_COMMANDS.contains(&search_cmd.as_str()) {
+        println!("{} is a shell builtin", search_cmd);
+    } else {
+        println!("{}: not found", search_cmd);
+    }
+    return 0;
+}
+
+fn not_found(cmd: &str, input: &[&str]) -> i32 {
+    println!("{}: command not found", cmd);
+    return 0;
 }
