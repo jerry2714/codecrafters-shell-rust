@@ -63,7 +63,7 @@ fn find_external(search_cmd: &str) -> String {
                 .map(|meta| meta.permissions().mode() & 0o111 != 0)
                 .unwrap_or(false);
             if exists {
-                return String::from(path.to_str().unwrap());
+                return String::from(cmd_absolute_path.to_str().unwrap());
             }
         }
     }
