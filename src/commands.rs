@@ -53,15 +53,15 @@ fn _type(_cmd: &str, args: &[&str]) -> i32 {
     let search_cmd = args.join(" ");
     
     match search_cmd.as_str().parse().unwrap() {
-        CommandEnum::Unknown => println!("{} is a shell builtin", search_cmd),
-        _ => {
+        CommandEnum::Unknown => {
             let cmd_absolute_path = find_external(&search_cmd);
             if cmd_absolute_path.len() > 0 {
                 println!("{} is {}", search_cmd, cmd_absolute_path);
             } else {
                 println!("{}: not found", search_cmd);
             }
-        }
+        },
+        _ => println!("{} is a shell builtin", search_cmd)
     }
     return 0;
 }

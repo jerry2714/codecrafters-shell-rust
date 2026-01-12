@@ -1,6 +1,5 @@
 #[allow(unused_imports)]
 use std::io::{self, Write};
-use std::str::FromStr;
 use crate::commands::CommandEnum;
 
 mod commands;
