@@ -1,6 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::{env, fs};
+use std::env::current_dir;
 use std::process::Stdio;
 
 static BUILTIN_COMMANDS: &[&str] = &["exit", "echo", "type"];
@@ -9,6 +10,7 @@ pub(crate) enum CommandEnum {
     Exit,
     Echo,
     Type,
+    PWD,
     Unknown
 }
 
@@ -21,6 +23,7 @@ impl CommandEnum {
             CommandEnum::Exit  => exit,
             CommandEnum::Echo => echo,
             CommandEnum::Type  => _type,
+            CommandEnum::PWD => pwd,
             CommandEnum::Unknown => try_external
         }
     }
@@ -47,6 +50,14 @@ fn _type(_cmd: &str, args: &[&str]) -> i32 {
         } else {
             println!("{}: not found", search_cmd);
         }
+    }
+    return 0;
+}
+
+fn pwd (_cmd: &str, _args: &[&str]) -> i32 {
+    match current_dir() {
+        Ok(dir) => println!("{}", dir.display()),
+        Err(e) => panic!("{}", e)
     }
     return 0;
 }
@@ -89,6 +100,7 @@ pub fn get_command(command_str: &str) -> CommandEnum {
         "exit" => CommandEnum::Exit,
         "echo" => CommandEnum::Echo,
         "type" => CommandEnum::Type,
+        "pwd" => CommandEnum::PWD,
         _ => CommandEnum::Unknown
     }
 }
