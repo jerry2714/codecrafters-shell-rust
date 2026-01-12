@@ -79,7 +79,10 @@ fn pwd (_cmd: &str, _args: &[&str]) -> i32 {
 
 fn cd (_cmd: &str, args: &[&str]) -> i32 {
     let target_dir: PathBuf = if args.len() > 0 {
-       PathBuf::from(args[0])
+       match args[0] {
+           "~" => env::home_dir().expect("Could not get home dir"),
+           _ => PathBuf::from(args[0])
+       }
     } else {
          env::home_dir().expect("Could not get home dir")
     };
