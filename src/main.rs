@@ -1,5 +1,8 @@
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::str::FromStr;
+use crate::commands::CommandEnum;
+
 mod commands;
 
 fn main() {
@@ -22,7 +25,7 @@ fn command_handler(input: &[&str]) {
         return;
     }
     let command_str = input[0];
-    let command = commands::get_command(command_str);
+    let command: CommandEnum = command_str.parse().unwrap();
     let args = &input[1..];
     command.exec(command_str, args);
 }
