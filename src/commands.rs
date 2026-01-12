@@ -3,8 +3,8 @@ use std::path::Path;
 use std::{env, fs};
 use std::env::current_dir;
 use std::process::Stdio;
-use std::str::FromStr;
 
+static BUILTIN_COMMANDS: &[&str] = &["exit", "echo", "type"];
 type Command = fn(&str, &[&str]) -> i32;
 pub(crate) enum CommandEnum {
     Exit,
@@ -28,18 +28,6 @@ impl CommandEnum {
         }
     }
 }
-impl FromStr for CommandEnum {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim() {
-            "exit" => Ok(CommandEnum::Exit),
-            "echo" => Ok(CommandEnum::Echo),
-            "type" => Ok(CommandEnum::Type),
-            "pwd" => Ok(CommandEnum::PWD),
-            _ => Ok(CommandEnum::Unknown)
-        }
-    }
-}
 
 fn exit(_cmd: &str, _args: &[&str]) -> i32 {
     std::process::exit(0)
@@ -51,16 +39,16 @@ fn echo(_cmd: &str, args: &[&str]) -> i32 {
 
 fn _type(_cmd: &str, args: &[&str]) -> i32 {
     let search_cmd = args.join(" ");
-    
-    match search_cmd.as_str().parse().unwrap() {
-        CommandEnum::Unknown => println!("{} is a shell builtin", search_cmd),
-        _ => {
-            let cmd_absolute_path = find_external(&search_cmd);
-            if cmd_absolute_path.len() > 0 {
-                println!("{} is {}", search_cmd, cmd_absolute_path);
-            } else {
-                println!("{}: not found", search_cmd);
-            }
+
+
+    if BUILTIN_COMMANDS.contains(&search_cmd.as_str()) {
+        println!("{} is a shell builtin", search_cmd);
+    } else {
+        let cmd_absolute_path = find_external(&search_cmd);
+        if cmd_absolute_path.len() > 0 {
+            println!("{} is {}", search_cmd, cmd_absolute_path);
+        } else {
+            println!("{}: not found", search_cmd);
         }
     }
     return 0;
@@ -107,3 +95,12 @@ fn try_external(cmd: &str, args: &[&str]) -> i32 {
     return 0;
 }
 
+pub fn get_command(command_str: &str) -> CommandEnum {
+    return match command_str.trim() {
+        "exit" => CommandEnum::Exit,
+        "echo" => CommandEnum::Echo,
+        "type" => CommandEnum::Type,
+        "pwd" => CommandEnum::PWD,
+        _ => CommandEnum::Unknown
+    }
+}
