@@ -24,6 +24,7 @@ fn split(input: &str) -> Vec<String> {
 
     enum State {
         SingleQuoted,
+        DoubleQuoted,
         UnQuoted,
     }
 
@@ -49,9 +50,20 @@ fn split(input: &str) -> Vec<String> {
                 }
                 _ => {}
             },
+            State::DoubleQuoted => match c {
+                '"' => {
+                    current_state = State::UnQuoted;
+                    push_current_token = true;
+                },
+                _ => {}
+            },
             State::UnQuoted => match c {
                 '\'' => {
                     current_state = State::SingleQuoted;
+                    push_current_token = true;
+                }
+                '"' => {
+                    current_state = State::DoubleQuoted;
                     push_current_token = true;
                 }
                 ' ' => {
