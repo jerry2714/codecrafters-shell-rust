@@ -26,6 +26,7 @@ fn split(input: &str) -> Vec<String> {
         SingleQuoted,
         DoubleQuoted,
         UnQuoted,
+        BackSlashOutsideQuote,
     }
 
     fn push_token(token: &mut String, input: &str, start: &mut usize, end: usize) {
@@ -57,6 +58,11 @@ fn split(input: &str) -> Vec<String> {
                 },
                 _ => {}
             },
+            State::BackSlashOutsideQuote => match c {
+                _ => {
+                    current_state = State::UnQuoted
+                }
+            }
             State::UnQuoted => match c {
                 '\'' => {
                     current_state = State::SingleQuoted;
@@ -64,6 +70,10 @@ fn split(input: &str) -> Vec<String> {
                 }
                 '"' => {
                     current_state = State::DoubleQuoted;
+                    push_current_token = true;
+                },
+                '\\' => {
+                    current_state = State::BackSlashOutsideQuote;
                     push_current_token = true;
                 }
                 ' ' => {
