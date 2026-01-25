@@ -5,7 +5,7 @@ use std::env::{current_dir, set_current_dir};
 use std::process::Stdio;
 use std::str::FromStr;
 
-type Command = fn(&str, &[&str]) -> i32;
+pub(crate) type Command = fn(&str, &[&str]) -> i32;
 pub(crate) enum CommandEnum {
     Exit,
     Echo,

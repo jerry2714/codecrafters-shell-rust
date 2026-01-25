@@ -3,6 +3,9 @@ use crate::commands::CommandEnum;
 use std::io::{self, Write};
 
 mod commands;
+mod execution_tree;
+mod parser;
+mod p2;
 
 fn main() {
     loop {
@@ -28,6 +31,7 @@ fn split(input: &str) -> Vec<String> {
         UnQuoted,
         BackSlashOutsideQuote,
         BackSlashInsideDoubleQuote,
+        RedirectNotation,
     }
 
     fn push_token(token: &mut String, input: &str, start: &mut usize, end: usize) {
@@ -42,24 +46,24 @@ fn split(input: &str) -> Vec<String> {
     let mut current_state = State::UnQuoted;
     let mut current_token = String::new();
     for c in chars {
-        let mut push_current_token = false;
+        let mut push_until_current_char = false;
         let mut complete_token = false;
         match current_state {
             State::SingleQuoted => match c {
                 '\'' => {
                     current_state = State::UnQuoted;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 }
                 _ => {}
             },
             State::DoubleQuoted => match c {
                 '"' => {
                     current_state = State::UnQuoted;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 },
                 '\\' => {
                     current_state = State::BackSlashInsideDoubleQuote;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 },
                 _ => {}
             },
@@ -84,24 +88,24 @@ fn split(input: &str) -> Vec<String> {
             State::UnQuoted => match c {
                 '\'' => {
                     current_state = State::SingleQuoted;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 }
                 '"' => {
                     current_state = State::DoubleQuoted;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 },
                 '\\' => {
                     current_state = State::BackSlashOutsideQuote;
-                    push_current_token = true;
+                    push_until_current_char = true;
                 }
                 ' ' => {
-                    push_current_token = true;
+                    push_until_current_char = true;
                     complete_token = true;
                 }
                 _ => {}
             },
         }
-        if push_current_token {
+        if push_until_current_char {
             push_token(&mut current_token, input, &mut start, end);
         }
         if complete_token && current_token.len() > 0 {
