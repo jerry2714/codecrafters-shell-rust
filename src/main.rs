@@ -1,11 +1,9 @@
-use crate::commands::CommandEnum;
+use parser::Token;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 
 mod commands;
-mod execution_tree;
 mod parser;
-mod p2;
 
 fn main() {
     loop {
@@ -14,17 +12,18 @@ fn main() {
         let mut input = String::new();
         io::stdin().read_line(&mut input).unwrap();
         let input = input.trim();
-        command_handler(&split(input))
+
+        let tokens = split(input);
+        let node = parser::parse_to_ast(&tokens);
+        node.map(|mut ast_node| ast_node.eval());
     }
 }
 
-fn split(input: &str) -> Vec<String> {
+fn split(input: &str) -> Vec<Token> {
     let input = input.trim();
-    let mut result: Vec<String> = Vec::new();
+    let mut result: Vec<Token> = Vec::new();
     let mut start: usize = 0;
     let mut end: usize = 0;
-    let chars = input.chars();
-
     enum State {
         SingleQuoted,
         DoubleQuoted,
@@ -34,43 +33,67 @@ fn split(input: &str) -> Vec<String> {
         RedirectNotation,
     }
 
-    fn push_token(token: &mut String, input: &str, start: &mut usize, end: usize) {
+    fn update_current_token(token: &mut String, input: &str, start: &mut usize, end: usize, skip: bool) {
         if *start < end {
             token.push_str(&input[*start..end]);
         }
         // skip the character which index at `end`. because only when the character is something
         // should be skipped (like ' ' and '\'') will trigger this function.
-        *start = end + 1
+        if skip {
+            *start = end + 1
+        } else {
+            *start = end;
+        }
+    }
+    fn complete_token(current_token: &mut String, ctor: fn(String) -> Token) -> Result<Token, String> {
+        if current_token.len() > 0 {
+            let result = Result::Ok(ctor(current_token.clone()));
+            *current_token = String::new(); // prepare new token
+            return result;
+        }
+        return Result::Err(String::from(""));
     }
 
     let mut current_state = State::UnQuoted;
     let mut current_token = String::new();
-    for c in chars {
-        let mut push_until_current_char = false;
-        let mut complete_token = false;
+    macro_rules! update_current_token {
+        () => {
+            update_current_token(&mut current_token, input, &mut start, end, true);
+        };
+        ($skip: tt) => {
+            update_current_token(&mut current_token, input, &mut start, end, $skip);
+        }
+    }
+    macro_rules! complete_token {
+        ($type:expr) => {
+            if current_token.len() > 0 {
+                result.push(complete_token(&mut current_token, $type).expect("error at creating token"));
+            }
+        };
+    }
+
+    for c in input.chars() {
         match current_state {
             State::SingleQuoted => match c {
                 '\'' => {
                     current_state = State::UnQuoted;
-                    push_until_current_char = true;
+                    update_current_token!();
                 }
                 _ => {}
             },
             State::DoubleQuoted => match c {
                 '"' => {
                     current_state = State::UnQuoted;
-                    push_until_current_char = true;
+                    update_current_token!();
                 },
                 '\\' => {
                     current_state = State::BackSlashInsideDoubleQuote;
-                    push_until_current_char = true;
+                    update_current_token!();
                 },
                 _ => {}
             },
-            State::BackSlashOutsideQuote => match c {
-                _ => {
-                    current_state = State::UnQuoted
-                }
+            State::BackSlashOutsideQuote => {
+                current_state = State::UnQuoted
             },
             State::BackSlashInsideDoubleQuote => {
                 match c {
@@ -85,46 +108,47 @@ fn split(input: &str) -> Vec<String> {
                 start = end + 1;
                 current_state = State::DoubleQuoted;
             }
-            State::UnQuoted => match c {
-                '\'' => {
-                    current_state = State::SingleQuoted;
-                    push_until_current_char = true;
+            State::RedirectNotation => {
+                current_state = match c {
+                    ' ' => State::UnQuoted,
+                    '\'' => State::SingleQuoted,
+                    '\"' => State::DoubleQuoted,
+                    '\\' => State::BackSlashOutsideQuote,
+                    '>' => State::RedirectNotation,
+                    _ => State::UnQuoted
+                };
+                let skip = match c {
+                    ' ' | '\'' | '\"' | '\\' | '>' => true,
+                    _ => false
+                };
+                match current_state {
+                    State::RedirectNotation => {}
+                    _ => {
+                        update_current_token!(skip);
+                        complete_token!(Token::REDIRECT);
+                    }
                 }
-                '"' => {
-                    current_state = State::DoubleQuoted;
-                    push_until_current_char = true;
-                },
-                '\\' => {
-                    current_state = State::BackSlashOutsideQuote;
-                    push_until_current_char = true;
+            }
+            State::UnQuoted => {
+                match c {
+                    '\'' | '"' | '\\' | ' ' => { update_current_token!(); }
+                    _ => {}
                 }
-                ' ' => {
-                    push_until_current_char = true;
-                    complete_token = true;
+                current_state = match c {
+                    '\'' => State::SingleQuoted,
+                    '"' => State::DoubleQuoted,
+                    '\\' => State::BackSlashOutsideQuote,
+                    '>' => State::RedirectNotation,
+                    _ => current_state
+                };
+                if c == ' ' {
+                    complete_token!(Token::WORD);
                 }
-                _ => {}
-            },
-        }
-        if push_until_current_char {
-            push_token(&mut current_token, input, &mut start, end);
-        }
-        if complete_token && current_token.len() > 0 {
-            result.push(current_token);
-            current_token = String::new(); // prepare new token
+            }
         }
         end = end + 1;
     }
-    push_token(&mut current_token, input, &mut start, end);
-    result.push(current_token);
+    update_current_token!();
+    complete_token!(Token::WORD);
     return result;
-}
-
-fn command_handler(input: &Vec<String>) {
-    if input.len() == 0 {
-        return;
-    }
-    let command_str = &input[0];
-    let command: CommandEnum = command_str.parse().unwrap();
-    let args = &input[1..].iter().map(String::as_str).collect::<Vec<&str>>();
-    command.exec(command_str.as_str(), args);
 }

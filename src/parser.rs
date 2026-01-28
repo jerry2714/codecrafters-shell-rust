@@ -1,10 +1,13 @@
-
+use crate::commands::CommandEnum;
+use libc::{dup, dup2};
 use std::collections::VecDeque;
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
 
 #[derive(Clone)]
-enum Token {
+pub enum Token {
     WORD(String),
     REDIRECT(String),
 }
@@ -13,7 +16,7 @@ impl Token {
     fn is_operator(&self) -> bool {
         matches!(self, Token::REDIRECT(_))
     }
-    fn to_string(&self) -> String {
+    pub fn to_string(&self) -> String {
         match self {
             Token::WORD(word) => word.clone(),
             Token::REDIRECT(word) => word.clone(),
@@ -21,31 +24,29 @@ impl Token {
     }
 }
 
-trait Node: fmt::Display {
-    fn print(&self, level: usize) {
-        println!("{}{}", " ".repeat(level), self);
-        let next_level = level + 1;
-        match self.children() {
-            Some(nodes) => for node in nodes {
-                node.print(next_level);
-            },
-            None => return,
-        }
-    }
+pub trait Node {
+// : fmt::Display {
+    // fn print(&self, level: usize) {
+    //     println!("{}{}", " ".repeat(level), self);
+    //     let next_level = level + 1;
+    //     match self.children() {
+    //         Some(nodes) => for node in nodes {
+    //             node.print(next_level);
+    //         },
+    //         None => return,
+    //     }
+    // }
+    // fn children(&self) -> Option<Vec<&dyn Node>>;
 
-    fn children(&self) -> Option<Vec<&dyn Node>>;
+    fn eval(&mut self) -> i32 {0}
 }
 
 struct CommandNode {
     command: String,
     args: Vec<String>,
+
 }
 impl CommandNode {
-    fn new(line: Vec<String>) -> CommandNode {
-        let command = if line.len() > 0 {line[0].to_string()} else {"".to_string()};
-        let args = if line.len() > 1 {line[1..].to_vec()} else { Vec::new()};
-        return CommandNode {command, args}
-    }
 
     fn parse(current_token: Token, token_vec: &mut VecDeque<Token>) -> AstNode {
         let command = current_token.to_string();
@@ -68,12 +69,20 @@ impl Display for CommandNode {
     }
 }
 impl Node for CommandNode {
-    fn children(&self) -> Option<Vec<&dyn Node>> {
-        return Option::None;
+    // fn children(&self) -> Option<Vec<&dyn Node>> {
+    //     return Option::None;
+    // }
+    fn eval(&mut self) -> i32 {
+        let command_str = &self.command;
+        let command: CommandEnum = command_str.parse().unwrap();
+        let args = &self.args.iter().map(String::as_str).collect::<Vec<&str>>();
+        command.exec(command_str.as_str(), args)
     }
 }
 struct FileNode {
     path: String,
+    open_options: OpenOptions,
+    file: Option<File>,
 }
 impl fmt::Display for FileNode {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -81,8 +90,31 @@ impl fmt::Display for FileNode {
     }
 }
 impl Node for FileNode {
-    fn children(&self) -> Option<Vec<&dyn Node>> {
-        return Option::None;
+    // fn children(&self) -> Option<Vec<&dyn Node>> {
+    //     return Option::None;
+    // }
+    fn eval(&mut self) -> i32 {
+        let file =  self.open_options
+            .open(&self.path)
+            .unwrap();
+        let fd = file.as_raw_fd();
+        self.file = Option::Some(file);
+        return fd;
+    }
+}
+impl FileNode {
+    fn parse(redirect_notion: &str, file_path: &str) -> AstNode {
+        let mut file_node = FileNode {
+            path: file_path.to_string(),
+            open_options: OpenOptions::new(),
+            file: None,
+        };
+        if redirect_notion.ends_with(">>") {
+            file_node.open_options.create(true).append(true);
+        } else {
+            file_node.open_options.create(true).write(true);
+        }
+        return AstNode {node: Box::new(file_node)};
     }
 }
 
@@ -98,8 +130,17 @@ impl Display for RedirectNode {
 }
 
 impl Node for RedirectNode {
-    fn children(&self) -> Option<Vec<&dyn Node>> {
-        return Option::Some(vec![&*self.left, &*self.right]);
+    // fn children(&self) -> Option<Vec<&dyn Node>> {
+    //     return Option::Some(vec![&*self.left, &*self.right]);
+    // }
+    fn eval(&mut self) -> i32 {
+        let fd = self.right.eval();
+        let stdout = std::io::stdout().as_raw_fd();
+        let stdout_backup = unsafe { dup(stdout) };
+        unsafe { dup2(fd, stdout) };
+        let result = self.left.eval();
+        unsafe { dup2(stdout_backup, stdout); }
+        return result;
     }
 }
 impl RedirectNode {
@@ -109,48 +150,57 @@ impl RedirectNode {
         }
     }
 }
-struct AstNode {
+pub struct AstNode {
     node: Box<dyn Node>,
 }
+impl AstNode {
+    pub fn eval(&mut self) -> i32 {
+        self.node.eval()
+    }
+}
 
-fn parse_to_ast(tokens: &Vec<Token>) -> AstNode {
+pub fn parse_to_ast(tokens: &Vec<Token>) -> Option<AstNode> {
     let mut operand_stack: Vec<AstNode> = Vec::new();
     let mut token_queue = VecDeque::new();
     for token in tokens {
     token_queue.push_back(token.clone());
     }
     while let Some(v) = token_queue.pop_front() {
-        let node = parse(&mut token_queue, v, &mut operand_stack);
+        let node = parse(&mut token_queue, v, &mut operand_stack, &Token::WORD("".to_string()));
         if let Some(node) = node {
             operand_stack.push(node);
         }
     };
-    return operand_stack.pop().unwrap();
+    return operand_stack.pop();
 }
 
-fn parse(mut token_queue: &mut VecDeque<Token>, v: Token, operand_stack: &mut Vec<AstNode>) -> Option<AstNode> {
-    match v {
-        Token::WORD(_) => {
-            Option::Some(CommandNode::parse(v, &mut token_queue))
+fn parse(mut token_queue: &mut VecDeque<Token>, v: Token, operand_stack: &mut Vec<AstNode>, previous_token: &Token) -> Option<AstNode> {
+    match &v {
+        Token::WORD(w) => {
+            if let Token::REDIRECT(r) = previous_token {
+                Option::Some(FileNode::parse(r, w))
+            } else {
+                Option::Some(CommandNode::parse(v, &mut token_queue))
+            }
         }
         Token::REDIRECT(_) => {
             let left = operand_stack.pop()?;
             let right = token_queue.pop_front()?;
-            let right = parse(token_queue, right, operand_stack)?;
+            let right = parse(token_queue, right, operand_stack, &v)?;
             Option::Some(RedirectNode::parse(v, left.node, right.node))
         }
     }
 }
 
-fn main() {
-    let tokens = vec![
-        Token::WORD("echo".to_string()),
-        Token::WORD("abc".to_string()),
-        Token::WORD("def".to_string()),
-        Token::REDIRECT(">".to_string()),
-        Token::WORD("b".to_string()),
-        Token::REDIRECT(">".to_string()),
-        Token::WORD("c".to_string()),
-    ];
-    parse_to_ast(&tokens).node.print(0);
-}
+// fn test() {
+//     let tokens = vec![
+//         Token::WORD("echo".to_string()),
+//         Token::WORD("abc".to_string()),
+//         Token::REDIRECT(">".to_string()),
+//         Token::WORD("def".to_string()),
+//         Token::REDIRECT(">".to_string()),
+//         Token::WORD("b".to_string()),
+//         // Token::WORD("c".to_string()),
+//     ];
+//     parse_to_ast(&tokens).unwrap().node.print(0);
+// }
