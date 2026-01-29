@@ -1,10 +1,11 @@
 use crate::commands::CommandEnum;
-use libc::{dup, dup2};
+use libc::{c_int, dup, dup2};
 use std::collections::VecDeque;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::fs::{File, OpenOptions};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
+use crate::parser::RedirectType::{APPEND, REDIRECT};
 
 #[derive(Clone)]
 pub enum Token {
@@ -119,8 +120,14 @@ impl FileNode {
 }
 
 struct RedirectNode {
+    redirect_notation: String,
     left: Box<dyn Node>,
     right: Box<dyn Node>,
+}
+
+enum RedirectType {
+    REDIRECT,
+    APPEND,
 }
 
 impl Display for RedirectNode {
@@ -135,19 +142,26 @@ impl Node for RedirectNode {
     // }
     fn eval(&mut self) -> i32 {
         let fd = self.right.eval();
-        let stdout = std::io::stdout().as_raw_fd();
-        let stdout_backup = unsafe { dup(stdout) };
-        unsafe { dup2(fd, stdout) };
+        let source_fd = self.source_fd();
+
+        let stdout_backup = unsafe { dup(source_fd) };
+        unsafe { dup2(fd, source_fd) };
         let result = self.left.eval();
-        unsafe { dup2(stdout_backup, stdout); }
+        unsafe { dup2(stdout_backup, source_fd); }
         return result;
     }
 }
 impl RedirectNode {
-    fn parse(_current_token: Token, left: Box<dyn Node>, right: Box<dyn Node>) -> AstNode {
+    fn parse(current_token: Token, left: Box<dyn Node>, right: Box<dyn Node>) -> AstNode {
         AstNode {
-            node: Box::new(RedirectNode {left, right }),
+            node: Box::new(RedirectNode { redirect_notation: current_token.to_string(), left, right }),
         }
+    }
+    fn source_fd(&self) -> c_int {
+        let Some(fd_str) = self.redirect_notation.split(">").next() else {
+            return 1;
+        };
+        return fd_str.parse().unwrap_or(1);
     }
 }
 pub struct AstNode {
