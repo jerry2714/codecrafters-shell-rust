@@ -14,8 +14,9 @@ fn main() {
         let input = input.trim();
 
         let tokens = split(input);
-        let node = parser::parse_to_ast(&tokens);
-        node.map(|mut ast_node| ast_node.eval());
+        parser::parse_and_execute(&tokens)
+            .map_err(|err| {eprintln!("{}", err)})
+            .ok();
     }
 }
 
