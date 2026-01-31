@@ -144,6 +144,10 @@ fn split(input: &str) -> Vec<Token> {
                 };
                 if c == ' ' {
                     complete_token!(Token::WORD);
+                } else if c == '|' {
+                    update_current_token!();
+                    complete_token!(Token::WORD);
+                    result.push(Token::PIPE);
                 }
             }
         }

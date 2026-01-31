@@ -1,26 +1,31 @@
 use crate::commands;
-use crate::parser::Node::{Command, Redirect};
+use crate::parser::Node::{Redirect, Command, Pipe};
 use crate::parser::Token::WORD;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::Error;
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::process::Stdio;
+use std::io::{Error, Write};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::process::{Child, Stdio};
+use std::thread;
+use std::time::Duration;
+use crate::commands::{InputTarget, OutputTarget, ToStdio};
 
 #[derive(Clone)]
 pub enum Token {
     WORD(String),
     REDIRECT(String),
+    PIPE,
 }
 
 impl Token {
     fn is_operator(&self) -> bool {
-        matches!(self, Token::REDIRECT(_))
+        matches!(self, Token::REDIRECT(_)) || matches!(self, Token::PIPE)
     }
     pub fn to_string(&self) -> String {
         match self {
             Token::WORD(word) => word.clone(),
             Token::REDIRECT(word) => word.clone(),
+            Token::PIPE => "|".to_string(),
         }
     }
 }
@@ -42,10 +47,11 @@ fn parse_command(current_token: &Token, token_vec: &mut VecDeque<Token>) -> comm
 enum Node {
     Command(commands::Command),
     Redirect(String),
-    File(String)
+    File(String),
+    Pipe,
 }
 
-impl crate::commands::ToStdio for File {
+impl commands::ToStdio for File {
     fn to_stdio(&self) -> Stdio {
         unsafe { Stdio::from_raw_fd(self.as_raw_fd()) }
     }
@@ -53,6 +59,8 @@ impl crate::commands::ToStdio for File {
 
 impl commands::OutputTarget for File {
 }
+
+impl commands::InputTarget for File {}
 
 fn open_file(redirect_notion: &str, file_path: &str) -> std::io::Result<File> {
     let mut open_options = OpenOptions::new();
@@ -89,8 +97,31 @@ pub fn parse_and_execute(tokens: &Vec<Token>) -> Result<i32, Error> {
         apply_operator(&mut operand_stack, operator)?;
     }
     let mut result: i32 = 0;
-    while let Some(Command(mut command)) = operand_stack.pop() {
-        result = command.exec();
+    let mut child_handles: VecDeque<Child> = VecDeque::new();
+    let mut managed_fds: VecDeque<RawFd> = VecDeque::new();
+    for node in operand_stack {
+        match node {
+            Command(mut command) => {
+                result = command.exec().unwrap();
+                command.close();
+                child_handles.extend(command.managed_child_handles);
+                managed_fds.extend(command.managed_fds);
+            }
+            _ => {}
+        }
+    }
+
+    while let Some(mut child) = child_handles.pop_front() {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let code = status.code().unwrap_or(-1);
+                result = code;
+            },
+            Ok(None) | Err(_) => {
+                child_handles.push_back(child);
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
     }
     return Ok(result);
 }
@@ -119,6 +150,33 @@ fn apply_operator(operand_stack: &mut Vec<Node>, operator: Node) -> Result<(), E
             }
             operand_stack.push(Node::Command(command));
         },
+        Node::Pipe => {
+            fn pop_command(operand_stack: &mut Vec<Node>) -> commands::Command {
+                let Node::Command(mut command) = operand_stack.pop().unwrap() else {
+                    panic!("There is no command in operand_stack.");
+                };
+                return command;
+            }
+
+            unsafe {
+                let mut fds: [i32; 2] = [0; 2];
+                if libc::pipe(fds.as_mut_ptr()) != 0 {
+                    panic!("pipe failed");
+                }
+                let read_fd: RawFd = fds[0];
+                let write_fd: RawFd = fds[1];
+
+                let mut command2 = pop_command(operand_stack);
+                let mut command1 = pop_command(operand_stack);
+
+                command1.update_stdout(File::from_raw_fd(write_fd));
+                command1.add_fds(&[write_fd]);
+                command2.update_stdin(File::from_raw_fd(read_fd));
+                command2.add_fds(&[read_fd]);
+                operand_stack.push(Node::Command(command1));
+                operand_stack.push(Node::Command(command2));
+            }
+        },
         _ => {}
     }
     return Ok(());
@@ -136,6 +194,7 @@ fn parse(mut token_queue: &mut VecDeque<Token>, v: &Token, previous_token: &Toke
         Token::REDIRECT(redirect_notion) => {
             Node::Redirect(redirect_notion.clone())
         },
+        Token::PIPE => Node::Pipe,
     }
 }
 

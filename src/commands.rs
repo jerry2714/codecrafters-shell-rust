@@ -2,19 +2,20 @@ use std::env::{current_dir, set_current_dir};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
+use std::collections::HashSet;
+use std::os::fd::RawFd;
 
-pub(crate) type CommandFn = fn(&str, &Vec<String>, &mut dyn InputTarget, &mut dyn OutputTarget, &mut dyn OutputTarget) -> i32;
+pub(crate) type CommandFn = fn(&str, &Vec<String>, &mut dyn InputTarget, &mut dyn OutputTarget, &mut dyn OutputTarget) -> Result<i32, String>;
 
 pub(crate) enum CommandEnum {
     Exit,
     Echo,
     Type,
     PWD,
-    CD,
-    Unknown
+    CD
 }
 
 
@@ -35,9 +36,16 @@ pub struct Command {
     stdout: Box<dyn OutputTarget>,
     stderr:  Box<dyn OutputTarget>,
     redirect_flag: bool,
+    pub(crate) managed_fds: Vec<RawFd>,
+    pub(crate) managed_child_handles: Vec<Child>,
 }
 
 impl Command {
+
+    pub fn add_fds(&mut self, fds: &[RawFd]) {
+        self.managed_fds.extend(fds);
+    }
+
     pub fn update_stdout<T: OutputTarget + 'static>(&mut self, stdout: T) {
         self.stdout = Box::new(stdout);
     }
@@ -49,6 +57,50 @@ impl Command {
     }
     pub fn update_stdin<T: InputTarget + 'static>(&mut self, stdin: T) {
         self.stdin = Box::new(stdin);
+    }
+    pub fn close(&self) {
+        unsafe {
+            for fd in &self.managed_fds {
+                libc::close(*fd);
+            }
+        }
+    }
+    pub fn new (cmd: &str, args: Vec<String>) -> Command {
+        Command {
+            cmd: cmd.to_string(),
+            args,
+            stdin: Box::new(SimpleInputTarget),
+            stdout: Box::new(SimpleOutputTarget),
+            stderr: Box::new(SimpleOutputTarget),
+            redirect_flag: false,
+            managed_fds: Vec::new(),
+            managed_child_handles: Vec::new(),
+        }
+    }
+    pub fn exec(&mut self) -> Result<i32, String> {
+        let mut result = Ok(0);
+        match self.cmd.parse::<CommandEnum>() {
+            Ok(cmd) => {
+                result = cmd.command()(&*self.cmd, &self.args,
+                                               &mut *self.stdin, &mut *self.stdout, &mut *self.stderr);
+            }
+            Err(e) => {
+                let cmd = &*self.cmd;
+                let cmd_absolute_path = find_external(&*self.cmd);
+                if cmd_absolute_path.len() > 0 {
+                    let mut child = std::process::Command::new(&*self.cmd)
+                        .args(self.args.clone())
+                        .stdin(self.stdin.to_stdio())
+                        .stdout(self.stdout.to_stdio())
+                        .stderr(self.stderr.to_stdio())
+                        .spawn().expect("unknown error");
+                    self.managed_child_handles.push(child);
+                } else {
+                    println!("{}: command not found", cmd);
+                }
+            }
+        }
+        return result;
     }
 }
 
@@ -70,7 +122,6 @@ impl Write for SimpleOutputTarget {
 }
 
 impl OutputTarget for SimpleOutputTarget {
-
 }
 
 struct SimpleInputTarget;
@@ -83,24 +134,6 @@ impl ToStdio for SimpleInputTarget {
 
 impl InputTarget for SimpleInputTarget {}
 
-impl Command {
-    pub fn new (cmd: &str, args: Vec<String>) -> Command {
-        Command {
-            cmd: cmd.to_string(),
-            args,
-            stdin: Box::new(SimpleInputTarget),
-            stdout: Box::new(SimpleOutputTarget),
-            stderr: Box::new(SimpleOutputTarget),
-            redirect_flag: false,
-        }
-    }
-    pub fn exec(&mut self) -> i32 {
-        let command: CommandEnum = self.cmd.parse().unwrap();
-        command.command()(&*self.cmd, &self.args,
-                          &mut *self.stdin, &mut *self.stdout, &mut *self.stderr)
-    }
-}
-
 impl CommandEnum {
     fn command(&self) -> CommandFn {
         match self {
@@ -109,7 +142,6 @@ impl CommandEnum {
             CommandEnum::Type  => _type,
             CommandEnum::PWD => pwd,
             CommandEnum::CD => cd,
-            CommandEnum::Unknown => try_external
         }
     }
 }
@@ -122,7 +154,7 @@ impl FromStr for CommandEnum {
             "type" => Ok(CommandEnum::Type),
             "pwd" => Ok(CommandEnum::PWD),
             "cd" => Ok(CommandEnum::CD),
-            _ => Ok(CommandEnum::Unknown)
+            _ => {Result::Err(())}
         }
     }
 }
@@ -133,19 +165,22 @@ macro_rules! output {
     }};
 }
 
-fn exit(_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, _stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> i32 {
+fn exit(_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, _stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
     std::process::exit(0)
 }
-fn echo(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> i32 {
+fn echo(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
     output!(stdout, "{}", args.join(" "));
-    return 0;
+    return Ok(0);
 }
 
-fn _type(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> i32 {
+fn _type(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
     let search_cmd = args.join(" ");
     
-    match search_cmd.as_str().parse().unwrap() {
-        CommandEnum::Unknown => {
+    match search_cmd.as_str().parse::<CommandEnum>() {
+        Ok(CommandEnum) => {
+            output!(stdout, "{} is a shell builtin", search_cmd);
+        },
+        Err(_) => {
             let cmd_absolute_path = find_external(&search_cmd);
             if cmd_absolute_path.len() > 0 {
                 output!(stdout, "{} is {}", search_cmd, cmd_absolute_path);
@@ -153,22 +188,19 @@ fn _type(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &
                 output!(stdout, "{}: not found", search_cmd);
             }
         },
-        _ => {
-            output!(stdout, "{} is a shell builtin", search_cmd);
-        }
     }
-    return 0;
+    return Ok(0);
 }
 
-fn pwd (_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> i32 {
+fn pwd (_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
     match current_dir() {
         Ok(dir) => output!(stdout, "{}", dir.display()),
         Err(e) => panic!("{}", e)
     }
-    return 0;
+    return Ok(0);
 }
 
-fn cd (_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> i32 {
+fn cd (_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> Result<i32, String>  {
     let target_dir: PathBuf = if args.len() > 0 {
        match args[0].as_str() {
            "~" => env::home_dir().expect("Could not get home dir"),
@@ -182,7 +214,7 @@ fn cd (_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mu
     } else {
         set_current_dir(target_dir).expect("unknown error");
     }
-    return 0;
+    return Ok(0);
 }
 
 fn find_external(search_cmd: &str) -> String {
@@ -202,20 +234,5 @@ fn find_external(search_cmd: &str) -> String {
         }
     }
     return String::from("");
-}
-
-fn try_external(cmd: &str, args: &Vec<String>, stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, stderr: &mut dyn OutputTarget) -> i32 {
-    let cmd_absolute_path = find_external(cmd);
-    if cmd_absolute_path.len() > 0 {
-        std::process::Command::new(cmd)
-            .args(args)
-            .stdin(stdin.to_stdio())
-            .stdout(stdout.to_stdio())
-            .stderr(stderr.to_stdio())
-            .output().expect("unknown error");
-    } else {
-        println!("{}: command not found", cmd);
-    }
-    return 0;
 }
 
