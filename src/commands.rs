@@ -8,15 +8,6 @@ use std::{env, fs, io};
 use std::collections::HashSet;
 use std::os::fd::RawFd;
 
-pub(crate) type CommandFn = fn(&str, &Vec<String>, &mut dyn InputTarget, &mut dyn OutputTarget, &mut dyn OutputTarget) -> Result<i32, String>;
-
-pub(crate) enum CommandEnum {
-    Exit,
-    Echo,
-    Type,
-    PWD,
-    CD
-}
 
 
 pub(crate) trait ToStdio {
@@ -79,10 +70,9 @@ impl Command {
     }
     pub fn exec(&mut self) -> Result<i32, String> {
         let mut result = Ok(0);
-        match self.cmd.parse::<CommandEnum>() {
+        match self.cmd.parse::<BuiltinCommand>() {
             Ok(cmd) => {
-                result = cmd.command()(&*self.cmd, &self.args,
-                                               &mut *self.stdin, &mut *self.stdout, &mut *self.stderr);
+                result = cmd.execute(self);
             }
             Err(e) => {
                 let cmd = &*self.cmd;
@@ -105,13 +95,11 @@ impl Command {
 }
 
 struct SimpleOutputTarget;
-
 impl ToStdio for SimpleOutputTarget {
     fn to_stdio(&self) -> Stdio {
         Stdio::inherit()
     }
 }
-
 impl Write for SimpleOutputTarget {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         io::stdout().write(buf)
@@ -120,41 +108,49 @@ impl Write for SimpleOutputTarget {
         io::stdout().flush()
     }
 }
-
 impl OutputTarget for SimpleOutputTarget {
 }
 
 struct SimpleInputTarget;
-
 impl ToStdio for SimpleInputTarget {
     fn to_stdio(&self) -> Stdio {
         Stdio::inherit()
     }
 }
-
 impl InputTarget for SimpleInputTarget {}
 
-impl CommandEnum {
-    fn command(&self) -> CommandFn {
-        match self {
-            CommandEnum::Exit  => exit,
-            CommandEnum::Echo => echo,
-            CommandEnum::Type  => _type,
-            CommandEnum::PWD => pwd,
-            CommandEnum::CD => cd,
-        }
-    }
+trait CommandFn {
+    fn execute(&self, command: &mut Command) -> Result<i32, String>;
 }
-impl FromStr for CommandEnum {
+pub(crate) enum BuiltinCommand {
+    Exit,
+    Echo,
+    Type,
+    PWD,
+    CD
+}
+
+impl FromStr for BuiltinCommand {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim() {
-            "exit" => Ok(CommandEnum::Exit),
-            "echo" => Ok(CommandEnum::Echo),
-            "type" => Ok(CommandEnum::Type),
-            "pwd" => Ok(CommandEnum::PWD),
-            "cd" => Ok(CommandEnum::CD),
+            "exit" => Ok(BuiltinCommand::Exit),
+            "echo" => Ok(BuiltinCommand::Echo),
+            "type" => Ok(BuiltinCommand::Type),
+            "pwd" => Ok(BuiltinCommand::PWD),
+            "cd" => Ok(BuiltinCommand::CD),
             _ => {Result::Err(())}
+        }
+    }
+}
+impl CommandFn for BuiltinCommand {
+    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+        match self {
+            BuiltinCommand::Exit => Exit.execute(command),
+            BuiltinCommand::Echo => Echo.execute(command),
+            BuiltinCommand::Type => Type.execute(command),
+            BuiltinCommand::PWD => PWD.execute(command),
+            BuiltinCommand::CD => CD.execute(command),
         }
     }
 }
@@ -165,56 +161,73 @@ macro_rules! output {
     }};
 }
 
-fn exit(_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, _stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
-    std::process::exit(0)
-}
-fn echo(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
-    output!(stdout, "{}", args.join(" "));
-    return Ok(0);
+struct Exit;
+impl CommandFn for Exit {
+    fn execute(&self, _command: &mut Command) -> Result<i32, String> {
+        std::process::exit(0)
+    }
 }
 
-fn _type(_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
-    let search_cmd = args.join(" ");
-    
-    match search_cmd.as_str().parse::<CommandEnum>() {
-        Ok(CommandEnum) => {
-            output!(stdout, "{} is a shell builtin", search_cmd);
-        },
-        Err(_) => {
-            let cmd_absolute_path = find_external(&search_cmd);
-            if cmd_absolute_path.len() > 0 {
-                output!(stdout, "{} is {}", search_cmd, cmd_absolute_path);
-            } else {
-                output!(stdout, "{}: not found", search_cmd);
+struct Echo;
+impl CommandFn for Echo {
+    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+        output!(command.stdout, "{}", command.args.join(" "));
+        return Ok(0);
+    }
+}
+
+struct Type;
+impl CommandFn for Type {
+    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+        let search_cmd = command.args.join(" ");
+
+        match search_cmd.as_str().parse::<BuiltinCommand>() {
+            Ok(CommandEnum) => {
+                output!(command.stdout, "{} is a shell builtin", search_cmd);
+            },
+            Err(_) => {
+                let cmd_absolute_path = find_external(&search_cmd);
+                if cmd_absolute_path.len() > 0 {
+                    output!(command.stdout, "{} is {}", search_cmd, cmd_absolute_path);
+                } else {
+                    output!(command.stdout, "{}: not found", search_cmd);
+                }
+            },
+        }
+        return Ok(0);
+    }
+}
+
+struct PWD;
+impl CommandFn for PWD {
+    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+        match current_dir() {
+            Ok(dir) => output!(command.stdout, "{}", dir.display()),
+            Err(e) => panic!("{}", e)
+        }
+        return Ok(0);
+    }
+}
+
+struct CD;
+impl CommandFn for CD {
+    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+        let args = command.args.clone();
+        let target_dir: PathBuf = if args.len() > 0 {
+            match args[0].as_str() {
+                "~" => env::home_dir().expect("Could not get home dir"),
+                _ => PathBuf::from(args[0].as_str())
             }
-        },
+        } else {
+            env::home_dir().expect("Could not get home dir")
+        };
+        if !target_dir.is_dir() {
+            output!(command.stdout, "cd: {}: No such file or directory", target_dir.display());
+        } else {
+            set_current_dir(target_dir).expect("unknown error");
+        }
+        return Ok(0);
     }
-    return Ok(0);
-}
-
-fn pwd (_cmd: &str, _args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget) -> Result<i32, String> {
-    match current_dir() {
-        Ok(dir) => output!(stdout, "{}", dir.display()),
-        Err(e) => panic!("{}", e)
-    }
-    return Ok(0);
-}
-
-fn cd (_cmd: &str, args: &Vec<String>, _stdin: &mut dyn InputTarget, stdout: &mut dyn OutputTarget, _stderr: &mut dyn OutputTarget)  -> Result<i32, String>  {
-    let target_dir: PathBuf = if args.len() > 0 {
-       match args[0].as_str() {
-           "~" => env::home_dir().expect("Could not get home dir"),
-           _ => PathBuf::from(args[0].as_str())
-       }
-    } else {
-         env::home_dir().expect("Could not get home dir")
-    };
-    if !target_dir.is_dir() {
-        output!(stdout, "cd: {}: No such file or directory", target_dir.display());
-    } else {
-        set_current_dir(target_dir).expect("unknown error");
-    }
-    return Ok(0);
 }
 
 fn find_external(search_cmd: &str) -> String {
