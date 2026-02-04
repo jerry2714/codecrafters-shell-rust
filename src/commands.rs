@@ -1,13 +1,12 @@
 use std::env::{current_dir, set_current_dir};
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::RawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
-use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
-use std::os::fd::RawFd;
 
 pub(crate) trait ToStdio {
     fn to_stdio(&self) -> Stdio;
@@ -25,7 +24,6 @@ pub struct Command {
     stdin: Box<dyn InputTarget>,
     stdout: Box<dyn OutputTarget>,
     stderr:  Box<dyn OutputTarget>,
-    redirect_flag: bool,
     pub(crate) managed_fds: Vec<RawFd>,
     pub(crate) managed_child_handles: Vec<Child>,
 }
@@ -38,9 +36,6 @@ impl Command {
 
     pub fn update_stdout<T: OutputTarget + 'static>(&mut self, stdout: T) {
         self.stdout = Box::new(stdout);
-    }
-    pub fn set_redirect_flag(&mut self) {
-        self.redirect_flag = true;
     }
     pub fn update_stderr<T: OutputTarget + 'static>(&mut self, stderr: T) {
         self.stderr = Box::new(stderr);
@@ -62,7 +57,6 @@ impl Command {
             stdin: Box::new(SimpleInputTarget),
             stdout: Box::new(SimpleOutputTarget),
             stderr: Box::new(SimpleOutputTarget),
-            redirect_flag: false,
             managed_fds: Vec::new(),
             managed_child_handles: Vec::new(),
         }
@@ -73,11 +67,11 @@ impl Command {
             Ok(mut cmd) => {
                 result = cmd.execute(self);
             }
-            Err(e) => {
+            Err(_) => {
                 let cmd = &*self.cmd;
                 let cmd_absolute_path = find_external(&*self.cmd);
                 if cmd_absolute_path.len() > 0 {
-                    let mut child = std::process::Command::new(&*self.cmd)
+                    let child = std::process::Command::new(&*self.cmd)
                         .args(self.args.clone())
                         .stdin(self.stdin.to_stdio())
                         .stdout(self.stdout.to_stdio())
@@ -184,7 +178,7 @@ impl CommandFn for Type {
         let search_cmd = command.args.join(" ");
 
         match search_cmd.as_str().parse::<BuiltinCommand>() {
-            Ok(CommandEnum) => {
+            Ok(_) => {
                 output!(command.stdout, "{} is a shell builtin", search_cmd);
             },
             Err(_) => {
@@ -241,9 +235,7 @@ impl History {
     }
     pub fn read(&mut self) {
         self.history_entries = Vec::new();
-        let home = env::home_dir().expect("Could not get home dir");
-        let history = home.join(".history");
-        let history_file = Self::open_file(false);
+        let history_file = Self::open_file();
         for line in BufReader::new(history_file).lines() {
             let line = line.unwrap_or("".to_string()).trim().to_string();
             if line.len() > 0 {
@@ -252,7 +244,7 @@ impl History {
         }
     }
 
-    fn open_file(write: bool) -> File {
+    fn open_file() -> File {
         let home = env::home_dir().expect("Could not get home dir");
         let history = home.join(".history");
         let history_file = OpenOptions::new()
@@ -265,7 +257,7 @@ impl History {
         return history_file;
     }
     pub fn write(&mut self, line: &str) {
-        Self::open_file(true)
+        Self::open_file()
             .write_all((line.to_owned() + "\n").as_bytes())
             .expect("Could not write to file");
     }

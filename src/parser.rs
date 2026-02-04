@@ -1,14 +1,13 @@
 use crate::commands;
-use crate::parser::Node::{Redirect, Command, Pipe};
+use crate::parser::Node::{Command, Redirect};
 use crate::parser::Token::WORD;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::{Error, Write};
+use std::io::{Error};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::process::{Child, Stdio};
 use std::thread;
 use std::time::Duration;
-use crate::commands::{InputTarget, OutputTarget, ToStdio};
 
 #[derive(Clone)]
 pub enum Token {
@@ -152,10 +151,10 @@ fn apply_operator(operand_stack: &mut Vec<Node>, operator: Node) -> Result<(), E
         },
         Node::Pipe => {
             fn pop_command(operand_stack: &mut Vec<Node>) -> commands::Command {
-                let Node::Command(mut command) = operand_stack.pop().unwrap() else {
+                let Node::Command(command) = operand_stack.pop().unwrap() else {
                     panic!("There is no command in operand_stack.");
                 };
-                return command;
+                command
             }
 
             unsafe {
