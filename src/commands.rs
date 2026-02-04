@@ -274,11 +274,13 @@ impl CommandFn for History {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         self.read();
         let entries = &self.history_entries;
-        let mut result: String = String::new();
+        let mut result: Vec<String> = Vec::new();
         for (i, entry) in entries.iter().enumerate() {
-            result.push_str(format!("    {}  {}\n", i+1, entry).as_str());
+            result.push(format!("    {}  {}", i+1, entry).to_string());
         }
-        output!(command.stdout, "{}", result);
+        for s in result.iter() {
+            output!(command.stdout, "{}", s);
+        }
         return Ok(0);
     }
 }
