@@ -1,14 +1,13 @@
 use std::env::{current_dir, set_current_dir};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
 use std::collections::HashSet;
+use std::fs::{File, OpenOptions};
 use std::os::fd::RawFd;
-
-
 
 pub(crate) trait ToStdio {
     fn to_stdio(&self) -> Stdio;
@@ -71,7 +70,7 @@ impl Command {
     pub fn exec(&mut self) -> Result<i32, String> {
         let mut result = Ok(0);
         match self.cmd.parse::<BuiltinCommand>() {
-            Ok(cmd) => {
+            Ok(mut cmd) => {
                 result = cmd.execute(self);
             }
             Err(e) => {
@@ -120,14 +119,15 @@ impl ToStdio for SimpleInputTarget {
 impl InputTarget for SimpleInputTarget {}
 
 trait CommandFn {
-    fn execute(&self, command: &mut Command) -> Result<i32, String>;
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String>;
 }
 pub(crate) enum BuiltinCommand {
     Exit,
     Echo,
     Type,
     PWD,
-    CD
+    CD,
+    History,
 }
 
 impl FromStr for BuiltinCommand {
@@ -139,18 +139,20 @@ impl FromStr for BuiltinCommand {
             "type" => Ok(BuiltinCommand::Type),
             "pwd" => Ok(BuiltinCommand::PWD),
             "cd" => Ok(BuiltinCommand::CD),
+            "history" => Ok(BuiltinCommand::History),
             _ => {Result::Err(())}
         }
     }
 }
 impl CommandFn for BuiltinCommand {
-    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         match self {
             BuiltinCommand::Exit => Exit.execute(command),
             BuiltinCommand::Echo => Echo.execute(command),
             BuiltinCommand::Type => Type.execute(command),
             BuiltinCommand::PWD => PWD.execute(command),
             BuiltinCommand::CD => CD.execute(command),
+            BuiltinCommand::History => History::new().execute(command)
         }
     }
 }
@@ -163,14 +165,14 @@ macro_rules! output {
 
 struct Exit;
 impl CommandFn for Exit {
-    fn execute(&self, _command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, _command: &mut Command) -> Result<i32, String> {
         std::process::exit(0)
     }
 }
 
 struct Echo;
 impl CommandFn for Echo {
-    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         output!(command.stdout, "{}", command.args.join(" "));
         return Ok(0);
     }
@@ -178,7 +180,7 @@ impl CommandFn for Echo {
 
 struct Type;
 impl CommandFn for Type {
-    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         let search_cmd = command.args.join(" ");
 
         match search_cmd.as_str().parse::<BuiltinCommand>() {
@@ -200,7 +202,7 @@ impl CommandFn for Type {
 
 struct PWD;
 impl CommandFn for PWD {
-    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         match current_dir() {
             Ok(dir) => output!(command.stdout, "{}", dir.display()),
             Err(e) => panic!("{}", e)
@@ -211,7 +213,7 @@ impl CommandFn for PWD {
 
 struct CD;
 impl CommandFn for CD {
-    fn execute(&self, command: &mut Command) -> Result<i32, String> {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         let args = command.args.clone();
         let target_dir: PathBuf = if args.len() > 0 {
             match args[0].as_str() {
@@ -226,6 +228,57 @@ impl CommandFn for CD {
         } else {
             set_current_dir(target_dir).expect("unknown error");
         }
+        return Ok(0);
+    }
+}
+
+pub struct History {
+    history_entries: Vec<String>
+}
+impl History {
+    pub fn new() -> History  {
+        History{history_entries: Vec::new() }
+    }
+    pub fn read(&mut self) {
+        self.history_entries = Vec::new();
+        let home = env::home_dir().expect("Could not get home dir");
+        let history = home.join(".history");
+        let history_file = Self::open_file(false);
+        for line in BufReader::new(history_file).lines() {
+            let line = line.unwrap_or("".to_string()).trim().to_string();
+            if line.len() > 0 {
+                self.history_entries.push(line.to_string());
+            }
+        }
+    }
+
+    fn open_file(write: bool) -> File {
+        let home = env::home_dir().expect("Could not get home dir");
+        let history = home.join(".history");
+        let history_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .append(true)
+            .create(true)
+            .open(history)
+            .expect("Could not open .history");
+        return history_file;
+    }
+    pub fn write(&mut self, line: &str) {
+        Self::open_file(true)
+            .write_all((line.to_owned() + "\n").as_bytes())
+            .expect("Could not write to file");
+    }
+}
+impl CommandFn for History {
+    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
+        self.read();
+        let entries = &self.history_entries;
+        let mut result: String = String::new();
+        for (i, entry) in entries.iter().enumerate() {
+            result.push_str(format!("    {}  {}\n", i+1, entry).as_str());
+        }
+        output!(command.stdout, "{}", result);
         return Ok(0);
     }
 }

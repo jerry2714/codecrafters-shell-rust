@@ -13,6 +13,8 @@ fn main() {
         let mut input = String::new();
         io::stdin().read_line(&mut input).unwrap();
         let input = input.trim();
+        let mut history = commands::History::new();
+        history.write(input.trim());
 
         let tokens = lexer::split(input);
         parser::parse_and_execute(&tokens)
