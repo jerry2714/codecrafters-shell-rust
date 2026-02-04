@@ -8,6 +8,7 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::process::{Child, Stdio};
 use std::thread;
 use std::time::Duration;
+use crate::commands::CommandHandler;
 
 #[derive(Clone)]
 pub enum Token {
@@ -71,7 +72,7 @@ fn open_file(redirect_notion: &str, file_path: &str) -> std::io::Result<File> {
     return open_options.open(file_path);
 }
 
-pub fn parse_and_execute(tokens: &Vec<Token>) -> Result<i32, Error> {
+pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandler) -> Result<i32, Error> {
     let mut operand_stack: Vec<Node> = Vec::new();
     let mut operator_stack: Vec<Node> = Vec::new();
     let mut token_queue = VecDeque::new();
@@ -101,7 +102,7 @@ pub fn parse_and_execute(tokens: &Vec<Token>) -> Result<i32, Error> {
     for node in operand_stack {
         match node {
             Command(mut command) => {
-                result = command.exec().unwrap();
+                result = command_handler.exec(&mut command).unwrap();
                 command.close();
                 child_handles.extend(command.managed_child_handles);
                 managed_fds.extend(command.managed_fds);

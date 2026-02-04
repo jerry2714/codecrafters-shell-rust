@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
+use std::collections::HashMap;
 
 pub(crate) trait ToStdio {
     fn to_stdio(&self) -> Stdio;
@@ -61,30 +62,6 @@ impl Command {
             managed_child_handles: Vec::new(),
         }
     }
-    pub fn exec(&mut self) -> Result<i32, String> {
-        let mut result = Ok(0);
-        match self.cmd.parse::<BuiltinCommand>() {
-            Ok(mut cmd) => {
-                result = cmd.execute(self);
-            }
-            Err(_) => {
-                let cmd = &*self.cmd;
-                let cmd_absolute_path = find_external(&*self.cmd);
-                if cmd_absolute_path.len() > 0 {
-                    let child = std::process::Command::new(&*self.cmd)
-                        .args(self.args.clone())
-                        .stdin(self.stdin.to_stdio())
-                        .stdout(self.stdout.to_stdio())
-                        .stderr(self.stderr.to_stdio())
-                        .spawn().expect("unknown error");
-                    self.managed_child_handles.push(child);
-                } else {
-                    println!("{}: command not found", cmd);
-                }
-            }
-        }
-        return result;
-    }
 }
 
 struct SimpleOutputTarget;
@@ -112,9 +89,11 @@ impl ToStdio for SimpleInputTarget {
 }
 impl InputTarget for SimpleInputTarget {}
 
-trait CommandFn {
+pub trait CommandFn {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String>;
 }
+
+#[derive(Hash, Eq, PartialEq, Copy, Clone)]
 pub(crate) enum BuiltinCommand {
     Exit,
     Echo,
@@ -138,16 +117,66 @@ impl FromStr for BuiltinCommand {
         }
     }
 }
-impl CommandFn for BuiltinCommand {
-    fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
+
+impl BuiltinCommand {
+    fn get_command_fn(&self) -> Box<dyn CommandFn> {
         match self {
-            BuiltinCommand::Exit => Exit.execute(command),
-            BuiltinCommand::Echo => Echo.execute(command),
-            BuiltinCommand::Type => Type.execute(command),
-            BuiltinCommand::PWD => PWD.execute(command),
-            BuiltinCommand::CD => CD.execute(command),
-            BuiltinCommand::History => History::new().execute(command)
+            BuiltinCommand::Exit => Box::new(Exit),
+            BuiltinCommand::Echo => Box::new(Echo),
+            BuiltinCommand::Type => Box::new(Type),
+            BuiltinCommand::PWD => Box::new(PWD),
+            BuiltinCommand::CD => Box::new(CD),
+            BuiltinCommand::History => Box::new(History::new())
         }
+    }
+}
+
+pub struct CommandHandler {
+    handler_map: HashMap<BuiltinCommand, Box<dyn CommandFn>>,
+    pub history:  Box<History>
+}
+
+impl CommandHandler {
+    pub fn new() -> CommandHandler {
+        CommandHandler{handler_map: HashMap::new(), history: Box::new(History::new())}
+    }
+
+    pub fn add_handler(&mut self, command: BuiltinCommand, handler:  Box<dyn CommandFn>) {
+        self.handler_map.insert(command, handler);
+    }
+
+    pub fn get_handler(&mut self, command: BuiltinCommand) -> &mut Box<dyn CommandFn> {
+        let handler_map = &mut self.handler_map;
+        handler_map.entry(command)
+            .or_insert_with(|| command.get_command_fn())
+    }
+
+    pub fn exec(&mut self, command: &mut Command) -> Result<i32, String> {
+        let mut result = Ok(0);
+        match command.cmd.parse::<BuiltinCommand>() {
+            Ok(cmd) => {
+                result = match &cmd {
+                    BuiltinCommand::History => self.history.execute(command),
+                    _ => self.get_handler(cmd).execute(command)
+                }
+            }
+            Err(_) => {
+                let cmd = &*command.cmd;
+                let cmd_absolute_path = find_external(&*command.cmd);
+                if cmd_absolute_path.len() > 0 {
+                    let child = std::process::Command::new(&*command.cmd)
+                        .args(command.args.clone())
+                        .stdin(command.stdin.to_stdio())
+                        .stdout(command.stdout.to_stdio())
+                        .stderr(command.stderr.to_stdio())
+                        .spawn().expect("unknown error");
+                    command.managed_child_handles.push(child);
+                } else {
+                    println!("{}: command not found", cmd);
+                }
+            }
+        }
+        return result;
     }
 }
 
@@ -233,6 +262,10 @@ impl History {
     pub fn new() -> History  {
         History{history_entries: Vec::new() }
     }
+    pub fn add(&mut self, command: &str) {
+        self.history_entries.push(command.to_string());
+    }
+
     pub fn read(&mut self) {
         self.history_entries = Vec::new();
         let history_file = Self::open_file();
@@ -264,7 +297,6 @@ impl History {
 }
 impl CommandFn for History {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
-        self.read();
         let entries = &self.history_entries;
         let print_size: usize = if command.args.len() > 0 {
             command.args.get(0)
