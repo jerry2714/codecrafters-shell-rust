@@ -266,9 +266,8 @@ impl History {
         self.history_entries.push(command.to_string());
     }
 
-    pub fn read(&mut self) {
-        self.history_entries = Vec::new();
-        let history_file = Self::open_file();
+    pub fn read(&mut self, path: &Path) {
+        let history_file = Self::open_file(path);
         for line in BufReader::new(history_file).lines() {
             let line = line.unwrap_or("".to_string()).trim().to_string();
             if line.len() > 0 {
@@ -277,42 +276,54 @@ impl History {
         }
     }
 
-    fn open_file() -> File {
-        let home = env::home_dir().expect("Could not get home dir");
-        let history = home.join(".history");
+    fn open_file(path: &Path) -> File {
         let history_file = OpenOptions::new()
             .read(true)
             .write(true)
             .append(true)
             .create(true)
-            .open(history)
-            .expect("Could not open .history");
+            .open(path)
+            .expect(format!("Could not open {}", path.display().to_string()).as_str());
         return history_file;
     }
-    pub fn write(&mut self, line: &str) {
-        Self::open_file()
-            .write_all((line.to_owned() + "\n").as_bytes())
-            .expect("Could not write to file");
-    }
+    // pub fn write(&mut self, line: &str) {
+    //     Self::open_file()
+    //         .write_all((line.to_owned() + "\n").as_bytes())
+    //         .expect("Could not write to file");
+    // }
 }
 impl CommandFn for History {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
         let entries = &self.history_entries;
-        let print_size: usize = if command.args.len() > 0 {
+
+        let arg_1: &str = if command.args.len() > 0 {
             command.args.get(0)
-                .map(|s|s.parse())
-                .unwrap_or(Ok(0))
-                .unwrap_or(0)
-        } else { 0 };
-        let mut result: Vec<String> = Vec::new();
-        for (i, entry) in entries.iter().enumerate() {
-            result.push(format!("    {}  {}", i+1, entry).to_string());
-        }
-        if print_size > 0 && print_size < entries.len() {
-            result = result[(result.len() - print_size)..].to_vec()
-        }
-        for s in result.iter() {
-            output!(command.stdout, "{}", s);
+                .map(|s|  s.as_str())
+                .unwrap_or("")
+        } else { "" };
+        match arg_1 {
+            "-r" => {
+                let path = command.args.get(1)
+                    .unwrap_or(&"".to_string())
+                    .parse::<PathBuf>();
+                if (path.is_ok())  {
+                    self.read(path.unwrap().as_path());
+                }
+            },
+            _ => {
+                let print_size: usize = arg_1.parse()
+                    .unwrap_or(0);
+                let mut result: Vec<String> = Vec::new();
+                for (i, entry) in entries.iter().enumerate() {
+                    result.push(format!("    {}  {}", i+1, entry).to_string());
+                }
+                if print_size > 0 && print_size < entries.len() {
+                    result = result[(result.len() - print_size)..].to_vec()
+                }
+                for s in result.iter() {
+                    output!(command.stdout, "{}", s);
+                }
+            }
         }
         return Ok(0);
     }
