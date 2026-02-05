@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-#[allow(unused_imports)]
-use std::io::{self, Write};
+use crate::commands::{CommandHandler};
 use rustyline::config::Configurer;
 use rustyline::DefaultEditor;
-use crate::commands::{BuiltinCommand, CommandFn, CommandHandler};
-use crate::commands::BuiltinCommand::History;
+#[allow(unused_imports)]
+use std::io::{self, Write};
 
 mod commands;
 mod parser;

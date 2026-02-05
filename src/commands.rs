@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::env::{current_dir, set_current_dir};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -7,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
-use std::collections::HashMap;
 
 pub(crate) trait ToStdio {
     fn to_stdio(&self) -> Stdio;
@@ -139,10 +139,6 @@ pub struct CommandHandler {
 impl CommandHandler {
     pub fn new() -> CommandHandler {
         CommandHandler{handler_map: HashMap::new(), history: Box::new(History::new())}
-    }
-
-    pub fn add_handler(&mut self, command: BuiltinCommand, handler:  Box<dyn CommandFn>) {
-        self.handler_map.insert(command, handler);
     }
 
     pub fn get_handler(&mut self, command: BuiltinCommand) -> &mut Box<dyn CommandFn> {
@@ -280,17 +276,22 @@ impl History {
         let history_file = OpenOptions::new()
             .read(true)
             .write(true)
-            .append(true)
+            .append(false)
             .create(true)
             .open(path)
             .expect(format!("Could not open {}", path.display().to_string()).as_str());
         return history_file;
     }
-    // pub fn write(&mut self, line: &str) {
-    //     Self::open_file()
-    //         .write_all((line.to_owned() + "\n").as_bytes())
-    //         .expect("Could not write to file");
-    // }
+    pub fn write(&mut self, path: &Path) {
+        let mut history_file = Self::open_file(path);
+        for line in self.history_entries.iter() {
+            let line = line.trim().to_string();
+            if line.len() > 0 {
+                history_file.write_all((line.to_owned() + "\n").as_bytes())
+                    .expect("failed to write  to history_file");
+            }
+        }
+    }
 }
 impl CommandFn for History {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String> {
@@ -301,15 +302,23 @@ impl CommandFn for History {
                 .map(|s|  s.as_str())
                 .unwrap_or("")
         } else { "" };
+
+        fn parse_path(history: &mut History, command: &mut Command, run: fn(c: &mut History, path: &Path)) {
+            let path = command.args.get(1)
+                .unwrap_or(&"".to_string())
+                .parse::<PathBuf>();
+            if path.is_ok() {
+                run(history, path.unwrap().as_path());
+            }
+        }
+
         match arg_1 {
             "-r" => {
-                let path = command.args.get(1)
-                    .unwrap_or(&"".to_string())
-                    .parse::<PathBuf>();
-                if (path.is_ok())  {
-                    self.read(path.unwrap().as_path());
-                }
+                parse_path(self, command, | h, p|  h.read(p));
             },
+            "-w" => {
+                parse_path(self, command, | h, p|  h.write(p));
+            }
             _ => {
                 let print_size: usize = arg_1.parse()
                     .unwrap_or(0);
