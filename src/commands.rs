@@ -252,18 +252,21 @@ impl CommandFn for CD {
 }
 
 pub struct History {
-    history_entries: Vec<String>
+    history_entries: Vec<String>,
+    append_idx: usize,
 }
 impl History {
     pub fn new() -> History  {
-        History{history_entries: Vec::new() }
+        History{history_entries: Vec::new(), append_idx: 0 }
     }
     pub fn add(&mut self, command: &str) {
         self.history_entries.push(command.to_string());
     }
 
     pub fn read(&mut self, path: &Path) {
-        let history_file = Self::open_file(path);
+        let mut op = OpenOptions::new();
+        op.read(true).write(true).create(true);
+        let history_file = Self::open_file(path, &op);
         for line in BufReader::new(history_file).lines() {
             let line = line.unwrap_or("".to_string()).trim().to_string();
             if line.len() > 0 {
@@ -272,18 +275,15 @@ impl History {
         }
     }
 
-    fn open_file(path: &Path) -> File {
-        let history_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .append(false)
-            .create(true)
-            .open(path)
+    fn open_file(path: &Path, open_options: & OpenOptions) -> File {
+        let history_file = open_options.open(path)
             .expect(format!("Could not open {}", path.display().to_string()).as_str());
         return history_file;
     }
     pub fn write(&mut self, path: &Path) {
-        let mut history_file = Self::open_file(path);
+        let mut op = OpenOptions::new();
+        op.write(true).create(true);
+        let mut history_file = Self::open_file(path, &op);
         for line in self.history_entries.iter() {
             let line = line.trim().to_string();
             if line.len() > 0 {
@@ -291,6 +291,25 @@ impl History {
                     .expect("failed to write  to history_file");
             }
         }
+    }
+
+    pub fn append(&mut self, path: &Path) {
+        let mut op = OpenOptions::new();
+        op.append(true).create(true);
+        let mut history_file = Self::open_file(path, &op);
+        let history_entries = if self.append_idx < self.history_entries.len() {
+            &self.history_entries[self.append_idx..].to_vec()
+        } else {
+            &Vec::<String>::new()
+        };
+        for line in history_entries {
+            let line = line.trim().to_string();
+            if line.len() > 0 {
+                history_file.write_all((line.to_owned() + "\n").as_bytes())
+                    .expect("failed to write  to history_file");
+            }
+        }
+        self.append_idx = self.history_entries.len();
     }
 }
 impl CommandFn for History {
@@ -318,6 +337,9 @@ impl CommandFn for History {
             },
             "-w" => {
                 parse_path(self, command, | h, p|  h.write(p));
+            },
+            "-a" => {
+                parse_path(self, command, | h, p|  h.append(p));
             }
             _ => {
                 let print_size: usize = arg_1.parse()
