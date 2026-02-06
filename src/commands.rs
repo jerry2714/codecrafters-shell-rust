@@ -133,12 +133,12 @@ impl BuiltinCommand {
 
 pub struct CommandHandler {
     handler_map: HashMap<BuiltinCommand, Box<dyn CommandFn>>,
-    pub history:  Box<History>
+    pub history:  History
 }
 
 impl CommandHandler {
     pub fn new() -> CommandHandler {
-        CommandHandler{handler_map: HashMap::new(), history: Box::new(History::new())}
+        CommandHandler{handler_map: HashMap::new(), history: History::new()}
     }
 
     pub fn get_handler(&mut self, command: BuiltinCommand) -> &mut Box<dyn CommandFn> {
@@ -261,6 +261,13 @@ impl History {
     }
     pub fn add(&mut self, command: &str) {
         self.history_entries.push(command.to_string());
+    }
+
+    pub fn load_from_env(&mut self) {
+        let history_file = env::var("HISTFILE").unwrap_or("".to_string());
+        if history_file.len() > 0 {
+            self.read(Path::new(&history_file));
+        }
     }
 
     pub fn read(&mut self, path: &Path) {

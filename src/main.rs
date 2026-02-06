@@ -14,6 +14,7 @@ fn main() -> rustyline::Result<()> {
     let mut rl = DefaultEditor::new()?;
     rl.set_auto_add_history(true);
     let mut command_handler = CommandHandler::new();
+    command_handler.history.load_from_env();
     loop {
         let input = rl.readline("$ ")?;
         let input = input.trim();
