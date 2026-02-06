@@ -372,7 +372,7 @@ impl CommandFn for History {
 }
 impl Drop for History {
     fn drop(&mut self) {
-        self.do_with_env_file(|h, p| h.append(p));
+        self.do_with_env_file(|h, p| h.write(p));
     }
 }
 
