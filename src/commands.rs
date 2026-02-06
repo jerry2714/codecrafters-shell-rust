@@ -185,7 +185,7 @@ macro_rules! output {
 struct Exit;
 impl CommandFn for Exit {
     fn execute(&mut self, _command: &mut Command) -> Result<i32, String> {
-        std::process::exit(0)
+        Err(String::from("exit"))
     }
 }
 
@@ -263,11 +263,16 @@ impl History {
         self.history_entries.push(command.to_string());
     }
 
-    pub fn load_from_env(&mut self) {
+    fn do_with_env_file(&mut self, run: fn(c: &mut History, path: &Path)) {
         let history_file = env::var("HISTFILE").unwrap_or("".to_string());
         if history_file.len() > 0 {
+            run(self, Path::new(&history_file));
             self.read(Path::new(&history_file));
         }
+    }
+
+    pub fn load_from_env(&mut self) {
+        self.do_with_env_file(|h, p| h.read(p));
     }
 
     pub fn read(&mut self, path: &Path) {
@@ -329,7 +334,7 @@ impl CommandFn for History {
                 .unwrap_or("")
         } else { "" };
 
-        fn parse_path(history: &mut History, command: &mut Command, run: fn(c: &mut History, path: &Path)) {
+        fn do_with_file_path(history: &mut History, command: &mut Command, run: fn(c: &mut History, path: &Path)) {
             let path = command.args.get(1)
                 .unwrap_or(&"".to_string())
                 .parse::<PathBuf>();
@@ -340,13 +345,13 @@ impl CommandFn for History {
 
         match arg_1 {
             "-r" => {
-                parse_path(self, command, | h, p|  h.read(p));
+                do_with_file_path(self, command, |h, p|  h.read(p));
             },
             "-w" => {
-                parse_path(self, command, | h, p|  h.write(p));
+                do_with_file_path(self, command, |h, p|  h.write(p));
             },
             "-a" => {
-                parse_path(self, command, | h, p|  h.append(p));
+                do_with_file_path(self, command, |h, p|  h.append(p));
             }
             _ => {
                 let print_size: usize = arg_1.parse()
@@ -364,6 +369,11 @@ impl CommandFn for History {
             }
         }
         return Ok(0);
+    }
+}
+impl Drop for History {
+    fn drop(&mut self) {
+        self.do_with_env_file(|h, p| h.append(p));
     }
 }
 

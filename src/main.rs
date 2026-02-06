@@ -21,8 +21,10 @@ fn main() -> rustyline::Result<()> {
         command_handler.history.add(input.trim());
 
         let tokens = lexer::split(input);
-        parser::parse_and_execute(&tokens, &mut command_handler)
-            .map_err(|err| {eprintln!("{}", err)})
-            .ok();
+        let result = parser::parse_and_execute(&tokens, &mut command_handler)
+            .map_err(|err| {eprintln!("{}", err)});
+        if result.is_err() {
+            return Ok(());
+        }
     }
 }

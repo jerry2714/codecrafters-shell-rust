@@ -72,7 +72,7 @@ fn open_file(redirect_notion: &str, file_path: &str) -> std::io::Result<File> {
     return open_options.open(file_path);
 }
 
-pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandler) -> Result<i32, Error> {
+pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandler) -> Result<i32, String> {
     let mut operand_stack: Vec<Node> = Vec::new();
     let mut operator_stack: Vec<Node> = Vec::new();
     let mut token_queue = VecDeque::new();
@@ -85,7 +85,8 @@ pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandl
         if v.is_operator() {
             if !operator_stack.is_empty() {
                 let operator = operator_stack.pop().unwrap();
-                apply_operator(&mut operand_stack, operator)?;
+                apply_operator(&mut operand_stack, operator)
+                    .map_err(|err| err.to_string())?;
             }
             operator_stack.push(node);
         } else {
@@ -94,7 +95,8 @@ pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandl
         previous_token = v;
     };
     while let Some(operator) = operator_stack.pop() {
-        apply_operator(&mut operand_stack, operator)?;
+        apply_operator(&mut operand_stack, operator)
+            .map_err(|err| err.to_string())?;
     }
     let mut result: i32 = 0;
     let mut child_handles: VecDeque<Child> = VecDeque::new();
@@ -102,7 +104,7 @@ pub fn parse_and_execute(tokens: &Vec<Token>, command_handler: &mut CommandHandl
     for node in operand_stack {
         match node {
             Command(mut command) => {
-                result = command_handler.exec(&mut command).unwrap();
+                result = command_handler.exec(&mut command)?;
                 command.close();
                 child_handles.extend(command.managed_child_handles);
                 managed_fds.extend(command.managed_fds);
