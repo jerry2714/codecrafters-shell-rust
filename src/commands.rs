@@ -267,7 +267,6 @@ impl History {
         let history_file = env::var("HISTFILE").unwrap_or("".to_string());
         if history_file.len() > 0 {
             run(self, Path::new(&history_file));
-            self.read(Path::new(&history_file));
         }
     }
 
