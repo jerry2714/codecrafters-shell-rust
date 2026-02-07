@@ -1,3 +1,5 @@
+use std::env;
+use std::path::Path;
 use crate::commands::{BuiltinCommand, CommandHandler};
 use rustyline::completion::Completer;
 use rustyline::config::Configurer;
@@ -15,10 +17,30 @@ struct CommandCompleter {
 }
 impl CommandCompleter {
     fn new() -> CommandCompleter {
-        let completable_phrases = BuiltinCommand::iter()
+        let mut completable_phrases: Vec<String> = BuiltinCommand::iter()
             .map(|cmd| cmd.to_string())
             .collect();
+
+        completable_phrases.append(&mut CommandCompleter::collect_all_external_commands());
         CommandCompleter { completable_phrases }
+    }
+    fn collect_all_external_commands() -> Vec<String> {
+        let path_env = env::var("PATH").unwrap_or_else(|_| "/usr/local/bin".to_string());
+        let path_dirs: Vec<&str> = path_env.split(":").collect();
+
+        let mut result: Vec<String> = Vec::new();
+
+        for path_dir in path_dirs.iter() {
+            let path = Path::new(path_dir);
+            if path.is_dir() {
+                for file in path.read_dir().unwrap() {
+                    if let Ok(file) = file && !file.path().is_dir() {
+                        result.push(file.file_name().display().to_string());
+                    }
+                }
+            }
+        }
+        return result;
     }
 }
 impl Completer for CommandCompleter {
