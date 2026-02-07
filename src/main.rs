@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 use crate::commands::{BuiltinCommand, CommandHandler};
@@ -47,13 +48,18 @@ impl Completer for CommandCompleter {
     type Candidate = String;
 
     fn complete(&self, line: &str, pos: usize, _ctx: &Context<'_>) -> rustyline::Result<(usize, Vec<Self::Candidate>)> {
-        let mut candidates: Vec<String> = Vec::new();
+        let mut candidates: HashSet<String> = HashSet::new();
         for phrase in &self.completable_phrases {
             if phrase.starts_with(line) && pos < phrase.len() {
-                candidates.push(phrase.to_string());
+                candidates.insert(phrase.to_string());
             }
         }
-        return Ok((0, candidates));
+        let mut candidates:Vec<String> = candidates.into_iter().collect();
+        candidates.sort();
+        if candidates.len() == 1 {
+            return Ok((0, vec![candidates[0].clone() + " "]))
+        }
+        Ok((0, candidates))
     }
 }
 
