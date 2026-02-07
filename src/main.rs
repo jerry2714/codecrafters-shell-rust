@@ -4,7 +4,7 @@ use crate::commands::{BuiltinCommand, CommandHandler};
 use rustyline::completion::Completer;
 use rustyline::config::Configurer;
 use rustyline::history::DefaultHistory;
-use rustyline::{Context, Editor, Helper, Highlighter, Hinter, Validator};
+use rustyline::{CompletionType, Config, Context, Editor, Helper, Highlighter, Hinter, Validator};
 use strum::IntoEnumIterator;
 
 mod commands;
@@ -47,17 +47,21 @@ impl Completer for CommandCompleter {
     type Candidate = String;
 
     fn complete(&self, line: &str, pos: usize, _ctx: &Context<'_>) -> rustyline::Result<(usize, Vec<Self::Candidate>)> {
+        let mut candidates: Vec<String> = Vec::new();
         for phrase in &self.completable_phrases {
             if phrase.starts_with(line) && pos < phrase.len() {
-                return Ok((0, vec![phrase.to_string() + " "]));
+                candidates.push(phrase.to_string());
             }
         }
-        return Ok((0, vec![]));
+        return Ok((0, candidates));
     }
 }
 
 fn main() -> rustyline::Result<()> {
-    let mut rl: Editor<CommandCompleter, DefaultHistory> = Editor::new()?;
+    let config = Config::builder()
+        .completion_type(CompletionType::List)
+        .build();
+    let mut rl: Editor<CommandCompleter, DefaultHistory> = Editor::with_config(config)?;
     rl.set_auto_add_history(true);
     rl.set_helper(Some(CommandCompleter::new()));
     let mut command_handler = CommandHandler::new();
