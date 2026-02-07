@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::str::FromStr;
 use std::{env, fs, io};
+use std::fmt::Display;
+use strum::EnumIter;
 
 pub(crate) trait ToStdio {
     fn to_stdio(&self) -> Stdio;
@@ -93,7 +95,7 @@ pub trait CommandFn {
     fn execute(&mut self, command: &mut Command) -> Result<i32, String>;
 }
 
-#[derive(Hash, Eq, PartialEq, Copy, Clone)]
+#[derive(Hash, Eq, PartialEq, Copy, Clone, EnumIter)]
 pub(crate) enum BuiltinCommand {
     Exit,
     Echo,
@@ -115,6 +117,20 @@ impl FromStr for BuiltinCommand {
             "history" => Ok(BuiltinCommand::History),
             _ => {Result::Err(())}
         }
+    }
+}
+
+impl Display for BuiltinCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let str = match self {
+            BuiltinCommand::Exit => "exit".to_string(),
+            BuiltinCommand::Echo => "echo".to_string(),
+            BuiltinCommand::Type => "type".to_string(),
+            BuiltinCommand::PWD => "pwd".to_string(),
+            BuiltinCommand::CD => "cd".to_string(),
+            BuiltinCommand::History => "history".to_string(),
+        };
+        write!(f, "{}", str)
     }
 }
 

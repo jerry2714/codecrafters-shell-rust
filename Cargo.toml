@@ -10,4 +10,5 @@ anyhow = "1.0.68"                                # error handling
 bytes = "1.3.0"
 nix = "0.31.1"                                  # helps manage buffers
 libc = "0.2.180"
-rustyline = "17.0.2"
+rustyline = { version = "17.0.2", features = ["derive"] }
+strum = { version = "0.27.2", features = ["derive"] }
